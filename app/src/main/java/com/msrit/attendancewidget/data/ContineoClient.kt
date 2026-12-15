@@ -255,6 +255,11 @@ class ContineoClient {
         return candidate?.takeIf { it.isNotBlank() && it.length < 60 } ?: fallbackUsn
     }
 
+    fun parseAttendanceFromHtml(html: String, baseUrl: String = ENTRY_URL): List<CourseAttendance> {
+        val doc = Jsoup.parse(html, baseUrl)
+        return parseAttendanceFromDocument(doc)
+    }
+
     /**
      * Parses Contineo attendance tables. Handles both:
      * - Separate columns: Course Code | Course Name | Attended | Conducted | %

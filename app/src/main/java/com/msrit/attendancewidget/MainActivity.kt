@@ -1,8 +1,14 @@
 package com.msrit.attendancewidget
 
+import android.annotation.SuppressLint
 import android.os.Bundle
+import android.webkit.CookieManager
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.serialization.json.Json
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -361,7 +367,22 @@ private fun PortalLoginTab(
     var usn by remember { mutableStateOf(existing?.usn.orEmpty()) }
     var dob by remember { mutableStateOf(existing?.dobIso.orEmpty()) }
     var isLoading by remember { mutableStateOf(false) }
+    var showWebView by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+
+    if (showWebView) {
+        PortalWebViewCapture(
+            usn = usn,
+            onCaptured = { snapshot ->
+                repo.saveSnapshot(snapshot)
+                showWebView = false
+                onSynced(snapshot, "Synced ${snapshot.courses.size} courses from Portal WebView")
+            },
+            onCancel = { showWebView = false },
+            onError = onError
+        )
+        return
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(
@@ -402,13 +423,25 @@ private fun PortalLoginTab(
                             repo.saveSnapshot(result.snapshot)
                             onSynced(result.snapshot, "Synced ${result.snapshot.courses.size} courses from parents.msrit.edu")
                         }
-                        is PortalFetchResult.Error -> onError(result.message)
+                        is PortalFetchResult.Error -> {
+                            onError(result.message)
+                            if (result.isCaptchaRequired) {
+                                showWebView = true
+                            }
+                        }
                     }
                 }
             },
             modifier = Modifier.fillMaxWidth()
         ) {
             Text(if (isLoading) "Syncing..." else "Save & Sync Now")
+        }
+
+        Button(
+            onClick = { showWebView = true },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("Sign in via Portal WebView (CAPTCHA)")
         }
 
         OutlinedButton(
@@ -422,5 +455,85 @@ private fun PortalLoginTab(
         ) {
             Text("Use Demo Data")
         }
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun PortalWebViewCapture(
+    usn: String,
+    onCaptured: (PortalSnapshot) -> Unit,
+    onCancel: () -> Unit,
+    onError: (String) -> Unit
+) {
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var statusText by remember { mutableStateOf("Log in & complete the CAPTCHA below, then tap Capture.") }
+
+    fun extractFromWebView(view: WebView?, manual: Boolean) {
+        if (view == null) return
+        val currentUrl = view.url ?: ContineoClient.ENTRY_URL
+        view.evaluateJavascript("document.documentElement.outerHTML") { rawJson ->
+            val html = runCatching { Json.decodeFromString<String>(rawJson) }.getOrNull().orEmpty()
+            if (html.isBlank()) {
+                if (manual) onError("Page HTML is empty. Wait for the page to finish loading.")
+                return@evaluateJavascript
+            }
+            val courses = ContineoClient().parseAttendanceFromHtml(html, currentUrl)
+            if (courses.isNotEmpty()) {
+                onCaptured(
+                    PortalSnapshot(
+                        studentName = usn.ifBlank { "MSRIT Student" },
+                        usn = usn.ifBlank { "MSRIT" },
+                        termLabel = "Live Portal Sync",
+                        lastSyncedEpochMs = System.currentTimeMillis(),
+                        isDemoData = false,
+                        courses = courses
+                    )
+                )
+            } else if (manual) {
+                statusText = "No attendance table found on this page yet. Navigate to your attendance view first."
+            }
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            TextButton(onClick = onCancel) {
+                Text("Back")
+            }
+            Button(onClick = { extractFromWebView(webViewRef, manual = true) }) {
+                Text("Capture Attendance")
+            }
+        }
+        Text(
+            text = statusText,
+            style = MaterialTheme.typography.bodySmall,
+            color = Color(0xFF9AA3AF),
+            modifier = Modifier.padding(bottom = 8.dp)
+        )
+        AndroidView(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            factory = { ctx ->
+                WebView(ctx).apply {
+                    CookieManager.getInstance().setAcceptCookie(true)
+                    CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    webViewClient = object : WebViewClient() {
+                        override fun onPageFinished(view: WebView?, url: String?) {
+                            super.onPageFinished(view, url)
+                            extractFromWebView(view, manual = false)
+                        }
+                    }
+                    loadUrl(ContineoClient.ENTRY_URL)
+                    webViewRef = this
+                }
+            }
+        )
     }
 }
