@@ -34,7 +34,7 @@ object SkipImpactCalculator {
         val safeSkips85 = if (safeTotal == 0) {
             0
         } else {
-            floor((safeAttended / MSRIT_STANDARD_TARGET) - safeTotal).toInt().coerceAtLeast(0)
+            floor(((safeAttended / MSRIT_STANDARD_TARGET) - safeTotal) + 1e-9).toInt().coerceAtLeast(0)
         }
 
         return SkipImpact(
@@ -54,6 +54,6 @@ object SkipImpactCalculator {
         val currentRatio = attended.toDouble() / totalHeld
         if (currentRatio >= targetRatio) return 0
         val raw = ((targetRatio * totalHeld) - attended) / (1.0 - targetRatio)
-        return ceil(raw).toInt().coerceAtLeast(0)
+        return ceil(raw - 1e-9).toInt().coerceAtLeast(0)
     }
 }
