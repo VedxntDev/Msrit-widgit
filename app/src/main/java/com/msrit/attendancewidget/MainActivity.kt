@@ -1,0 +1,426 @@
+package com.msrit.attendancewidget
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.glance.appwidget.updateAll
+import com.msrit.attendancewidget.data.AppRepository
+import com.msrit.attendancewidget.data.ContineoClient
+import com.msrit.attendancewidget.data.PortalFetchResult
+import com.msrit.attendancewidget.domain.AttendanceHealth
+import com.msrit.attendancewidget.domain.NextClassResolver
+import com.msrit.attendancewidget.domain.PortalSnapshot
+import com.msrit.attendancewidget.domain.SkipImpactCalculator
+import com.msrit.attendancewidget.domain.TimetableSlot
+import com.msrit.attendancewidget.widget.AttendanceWidget
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.time.DayOfWeek
+import java.time.LocalDateTime
+import java.util.Locale
+import java.util.UUID
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent {
+            MaterialTheme(colorScheme = darkColorScheme()) {
+                MainScreen()
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MainScreen() {
+    val context = LocalContext.current
+    val repo = remember { AppRepository(context) }
+    val scope = rememberCoroutineScope()
+
+    var selectedTab by remember { mutableIntStateOf(0) }
+    var snapshot by remember { mutableStateOf(repo.getSnapshot()) }
+    var timetable by remember { mutableStateOf(repo.getTimetable()) }
+    var statusMessage by remember { mutableStateOf<String?>(null) }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("MSRIT Next Class Widget") }
+            )
+        },
+        bottomBar = {
+            NavigationBar {
+                NavigationBarItem(
+                    selected = selectedTab == 0,
+                    onClick = { selectedTab = 0 },
+                    icon = { Text("1") },
+                    label = { Text("Next & Skip") }
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 1,
+                    onClick = { selectedTab = 1 },
+                    icon = { Text("2") },
+                    label = { Text("Timetable") }
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 2,
+                    onClick = { selectedTab = 2 },
+                    icon = { Text("3") },
+                    label = { Text("Portal") }
+                )
+            }
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .padding(16.dp)
+        ) {
+            statusMessage?.let { msg ->
+                Text(
+                    text = msg,
+                    color = MaterialTheme.colorScheme.primary,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(bottom = 8.dp)
+                )
+            }
+
+            when (selectedTab) {
+                0 -> DashboardTab(snapshot = snapshot, timetable = timetable)
+                1 -> TimetableTab(
+                    timetable = timetable,
+                    onUpdate = { updated ->
+                        timetable = updated
+                        repo.saveTimetable(updated)
+                        scope.launch { AttendanceWidget().updateAll(context) }
+                    }
+                )
+                2 -> PortalLoginTab(
+                    repo = repo,
+                    onSynced = { newSnapshot, msg ->
+                        snapshot = newSnapshot
+                        statusMessage = msg
+                        scope.launch { AttendanceWidget().updateAll(context) }
+                    },
+                    onError = { err -> statusMessage = err }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DashboardTab(snapshot: PortalSnapshot, timetable: List<TimetableSlot>) {
+    val nextClass = remember(snapshot, timetable) {
+        NextClassResolver.resolveNextClass(
+            now = LocalDateTime.now(),
+            timetable = timetable,
+            courses = snapshot.courses
+        )
+    }
+
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF1C2026)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text(
+                        text = "NEXT CLASS",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFF9AA3AF)
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    if (nextClass == null) {
+                        Text("No classes in your timetable yet.")
+                    } else {
+                        Text(
+                            text = "${nextClass.course?.courseName ?: nextClass.slot.courseCode} · ${nextClass.slot.room}",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "${nextClass.slot.dayOfWeek.name.take(3)} ${nextClass.slot.startTime}–${nextClass.slot.endTime}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFF9AA3AF)
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        nextClass.skipImpact?.let { impact ->
+                            Text(
+                                text = String.format(
+                                    Locale.US,
+                                    "If skipped: %.1f%% → %.1f%% (%.1f%%)",
+                                    impact.currentPercentage,
+                                    impact.projectedIfSkipped,
+                                    impact.skipDelta
+                                ),
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Text(
+                text = "All Courses (${snapshot.termLabel})",
+                style = MaterialTheme.typography.titleSmall,
+                color = Color(0xFF9AA3AF)
+            )
+        }
+
+        items(snapshot.courses, key = { it.courseCode }) { course ->
+            val impact = SkipImpactCalculator.calculate(
+                attended = course.classesAttended,
+                totalHeld = course.totalClassesHeld
+            )
+            val badgeColor = when (impact.healthAfterSkip) {
+                AttendanceHealth.SAFE -> Color(0xFF34D399)
+                AttendanceHealth.BORDERLINE -> Color(0xFFFBBF24)
+                AttendanceHealth.DANGER -> Color(0xFFF87171)
+            }
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "${course.courseCode} · ${course.courseName}",
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = String.format(Locale.US, "%.1f%%", impact.currentPercentage),
+                            color = badgeColor,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = String.format(
+                            Locale.US,
+                            "%d/%d attended · Skip 1 → %.1f%% (Can skip %d at 85%%)",
+                            course.classesAttended,
+                            course.totalClassesHeld,
+                            impact.projectedIfSkipped,
+                            impact.safeSkipsRemainingAt85
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFF9AA3AF)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TimetableTab(
+    timetable: List<TimetableSlot>,
+    onUpdate: (List<TimetableSlot>) -> Unit
+) {
+    var dayText by remember { mutableStateOf("MONDAY") }
+    var startText by remember { mutableStateOf("09:00") }
+    var endText by remember { mutableStateOf("09:55") }
+    var codeText by remember { mutableStateOf("CS51") }
+    var roomText by remember { mutableStateOf("LH-204") }
+
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Add Timetable Slot", fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = dayText,
+                            onValueChange = { dayText = it.uppercase() },
+                            label = { Text("Day (e.g. MONDAY)") },
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = codeText,
+                            onValueChange = { codeText = it.uppercase() },
+                            label = { Text("Code") },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = startText,
+                            onValueChange = { startText = it },
+                            label = { Text("Start HH:mm") },
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = endText,
+                            onValueChange = { endText = it },
+                            label = { Text("End HH:mm") },
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = roomText,
+                            onValueChange = { roomText = it },
+                            label = { Text("Room") },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Button(
+                        onClick = {
+                            val day = runCatching { DayOfWeek.valueOf(dayText.trim()) }.getOrNull()
+                            if (day != null && codeText.isNotBlank()) {
+                                val newSlot = TimetableSlot(
+                                    id = UUID.randomUUID().toString(),
+                                    dayOfWeek = day,
+                                    startTime = startText.trim(),
+                                    endTime = endText.trim(),
+                                    courseCode = codeText.trim().uppercase(),
+                                    room = roomText.trim().ifBlank { "TBA" }
+                                )
+                                onUpdate(timetable + newSlot)
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Add Class Slot")
+                    }
+                }
+            }
+        }
+
+        items(timetable, key = { it.id }) { slot ->
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column {
+                        Text("${slot.dayOfWeek.name} · ${slot.startTime}–${slot.endTime}", fontWeight = FontWeight.SemiBold)
+                        Text("${slot.courseCode} · Room ${slot.room}", style = MaterialTheme.typography.bodySmall)
+                    }
+                    TextButton(onClick = { onUpdate(timetable.filterNot { it.id == slot.id }) }) {
+                        Text("Remove")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PortalLoginTab(
+    repo: AppRepository,
+    onSynced: (PortalSnapshot, String) -> Unit,
+    onError: (String) -> Unit
+) {
+    val existing = remember { repo.getCredentials() }
+    var usn by remember { mutableStateOf(existing?.usn.orEmpty()) }
+    var dob by remember { mutableStateOf(existing?.dobIso.orEmpty()) }
+    var isLoading by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(
+            text = "Sync from parents.msrit.edu",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold
+        )
+        Text(
+            text = "Credentials are stored encrypted on-device and sent only to parents.msrit.edu.",
+            style = MaterialTheme.typography.bodySmall,
+            color = Color(0xFF9AA3AF)
+        )
+        OutlinedTextField(
+            value = usn,
+            onValueChange = { usn = it.uppercase() },
+            label = { Text("USN (e.g. 1MS23CS001)") },
+            modifier = Modifier.fillMaxWidth()
+        )
+        OutlinedTextField(
+            value = dob,
+            onValueChange = { dob = it },
+            label = { Text("Date of Birth (YYYY-MM-DD)") },
+            visualTransformation = PasswordVisualTransformation(),
+            modifier = Modifier.fillMaxWidth()
+        )
+        Button(
+            enabled = !isLoading,
+            onClick = {
+                isLoading = true
+                scope.launch {
+                    repo.saveCredentials(usn, dob)
+                    val result = withContext(Dispatchers.IO) {
+                        ContineoClient().fetchAttendance(usn, dob)
+                    }
+                    isLoading = false
+                    when (result) {
+                        is PortalFetchResult.Success -> {
+                            repo.saveSnapshot(result.snapshot)
+                            onSynced(result.snapshot, "Synced ${result.snapshot.courses.size} courses from parents.msrit.edu")
+                        }
+                        is PortalFetchResult.Error -> onError(result.message)
+                    }
+                }
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(if (isLoading) "Syncing..." else "Save & Sync Now")
+        }
+
+        OutlinedButton(
+            onClick = {
+                repo.clearCredentials()
+                val demo = repo.demoSnapshot()
+                repo.saveSnapshot(demo)
+                onSynced(demo, "Loaded Demo Mode data")
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("Use Demo Data")
+        }
+    }
+}

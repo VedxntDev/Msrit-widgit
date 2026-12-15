@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MSRIT Next Class</string>
+    <string name="widget_name">Next Class &amp; Skip Impact</string>
+    <string name="widget_description">Shows your next MSRIT class and what happens to your attendance if you skip it.</string>
+</resources>
