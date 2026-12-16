@@ -22,13 +22,13 @@ data class TimetableSlot(
     val endTime: String,   // HH:mm (24h), e.g. "09:55"
     val courseCode: String,
     val room: String,
-    val classWeight: Int = 1 // 1 for 1h lecture, 2 or 3 for labs
+    val classWeight: Int = 1
 )
 
 enum class AttendanceHealth {
-    SAFE,       // >= 85% (MSRIT standard)
-    BORDERLINE, // 75% .. <85% (condonation zone)
-    DANGER      // < 75% (below minimum)
+    SAFE,       // >= target (default 75%)
+    BORDERLINE, // within 5% above target after skip
+    DANGER      // < target (default 75%)
 }
 
 data class SkipImpact(
@@ -36,10 +36,10 @@ data class SkipImpact(
     val projectedIfSkipped: Double,
     val projectedIfAttended: Double,
     val skipDelta: Double,
+    val targetPercentage: Double,
     val healthAfterSkip: AttendanceHealth,
-    val safeSkipsRemainingAt85: Int,
-    val classesNeededFor85: Int,
-    val classesNeededFor75: Int
+    val safeSkipsRemaining: Int,
+    val classesNeededForTarget: Int
 )
 
 data class NextClassSummary(
@@ -58,5 +58,6 @@ data class PortalSnapshot(
     val termLabel: String = "",
     val lastSyncedEpochMs: Long = 0L,
     val isDemoData: Boolean = false,
+    val targetPercentage: Double = 75.0,
     val courses: List<CourseAttendance> = emptyList()
 )

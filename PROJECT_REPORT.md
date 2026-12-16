@@ -154,3 +154,24 @@ Given a course with $A$ classes attended out of $T$ classes held:
 │                 (Contineo ERP Portal)                    │
 └──────────────────────────────────────────────────────────┘
 ```
+
+
+---
+
+## 8. Continuous Fetching & CAPTCHA Architecture (System Design)
+
+### Why Unattended Continuous Fetching Is Blocked Today
+`https://parents.msrit.edu/newparents/` enforces two server-side restrictions:
+1. **Google reCAPTCHA** on the login form (`grecaptcha.execute()`).
+2. **Third-party app / WebView block:** Returns *"Login not allowed: This portal cannot be used from third-party apps. Please open it in Chrome or Safari."*
+
+Because of these controls, any unattended background scraper (`WorkManager`) or embedded `WebView` is blocked from logging in automatically.
+
+### How Continuous Fetching Is Solved in Production (Interview / Real-World Design)
+1. **Official Institutional API + Push Webhooks (Ideal Production Solution):**
+   - Contineo / MSRIT IT exposes a read-only **OAuth2 / Token-based Student API** (e.g., `GET /api/v1/attendance?since=<etag>`).
+   - When a faculty member uploads attendance after a 10:00 AM lecture, the ERP emits an event → **Firebase Cloud Messaging (FCM)** silent data push wakes the Android app → `WorkManager` fetches only the updated course delta and refreshes the Glance widget immediately (zero polling waste, zero CAPTCHA).
+2. **Client-Side Hybrid (Implemented in This App Without Official API):**
+   - **Chrome + Bulk Paste Import:** User opens `parents.msrit.edu` in Chrome, copies the attendance table, and pastes it once into the app (`ChromePasteParser`) to populate all courses.
+   - **Optimistic Hour-by-Hour Tracking:** After each class, the user taps **`+1 Attended`** or **`+1 Missed`** on the course card so the widget's **Can miss / Must take** and **% impact** stay accurate throughout the day, then reconciles against Chrome whenever needed.
+   - **Default Target:** Set to **75%** (with optional 85% toggle).

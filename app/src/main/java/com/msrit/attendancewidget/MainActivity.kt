@@ -55,6 +55,7 @@ import com.msrit.attendancewidget.data.AppRepository
 import com.msrit.attendancewidget.data.ContineoClient
 import com.msrit.attendancewidget.data.PortalFetchResult
 import com.msrit.attendancewidget.domain.AttendanceHealth
+import com.msrit.attendancewidget.domain.ChromePasteParser
 import com.msrit.attendancewidget.domain.NextClassResolver
 import com.msrit.attendancewidget.domain.PortalSnapshot
 import com.msrit.attendancewidget.domain.SkipImpactCalculator
@@ -136,7 +137,15 @@ fun MainScreen() {
             }
 
             when (selectedTab) {
-                0 -> DashboardTab(snapshot = snapshot, timetable = timetable)
+                0 -> DashboardTab(
+                    snapshot = snapshot,
+                    timetable = timetable,
+                    onUpdateSnapshot = { updated ->
+                        snapshot = updated
+                        repo.saveSnapshot(updated)
+                        scope.launch { AttendanceWidget().updateAll(context) }
+                    }
+                )
                 1 -> TimetableTab(
                     timetable = timetable,
                     onUpdate = { updated ->
@@ -160,12 +169,17 @@ fun MainScreen() {
 }
 
 @Composable
-private fun DashboardTab(snapshot: PortalSnapshot, timetable: List<TimetableSlot>) {
+private fun DashboardTab(
+    snapshot: PortalSnapshot,
+    timetable: List<TimetableSlot>,
+    onUpdateSnapshot: (PortalSnapshot) -> Unit
+) {
     val nextClass = remember(snapshot, timetable) {
         NextClassResolver.resolveNextClass(
             now = LocalDateTime.now(),
             timetable = timetable,
-            courses = snapshot.courses
+            courses = snapshot.courses,
+            targetPercent = snapshot.targetPercentage
         )
     }
 
@@ -197,13 +211,19 @@ private fun DashboardTab(snapshot: PortalSnapshot, timetable: List<TimetableSlot
                         )
                         Spacer(Modifier.height(8.dp))
                         nextClass.skipImpact?.let { impact ->
+                            val actionText = if (impact.classesNeededForTarget > 0) {
+                                "Must take ${impact.classesNeededForTarget} (for ${impact.targetPercentage.toInt()}%)"
+                            } else {
+                                "Can miss ${impact.safeSkipsRemaining} (at ${impact.targetPercentage.toInt()}%)"
+                            }
                             Text(
                                 text = String.format(
                                     Locale.US,
-                                    "If skipped: %.1f%% → %.1f%% (%.1f%%)",
+                                    "Skip: %.1f%% → %.1f%% (%.1f%%) · %s",
                                     impact.currentPercentage,
                                     impact.projectedIfSkipped,
-                                    impact.skipDelta
+                                    impact.skipDelta,
+                                    actionText
                                 ),
                                 fontWeight = FontWeight.Medium
                             )
@@ -224,14 +244,20 @@ private fun DashboardTab(snapshot: PortalSnapshot, timetable: List<TimetableSlot
         items(snapshot.courses, key = { it.courseCode }) { course ->
             val impact = SkipImpactCalculator.calculate(
                 attended = course.classesAttended,
-                totalHeld = course.totalClassesHeld
+                totalHeld = course.totalClassesHeld,
+                targetPercent = snapshot.targetPercentage
             )
             val badgeColor = when (impact.healthAfterSkip) {
                 AttendanceHealth.SAFE -> Color(0xFF34D399)
                 AttendanceHealth.BORDERLINE -> Color(0xFFFBBF24)
                 AttendanceHealth.DANGER -> Color(0xFFF87171)
             }
-            Card(modifier = Modifier.fillMaxWidth()) {
+            val missOrTake = if (impact.classesNeededForTarget > 0) {
+                "Must take ${impact.classesNeededForTarget}"
+            } else {
+                "Can miss ${impact.safeSkipsRemaining}"
+            }
+                Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(14.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -252,15 +278,37 @@ private fun DashboardTab(snapshot: PortalSnapshot, timetable: List<TimetableSlot
                     Text(
                         text = String.format(
                             Locale.US,
-                            "%d/%d attended · Skip 1 → %.1f%% (Can skip %d at 85%%)",
+                            "%d/%d · Skip: %.1f%% (%.1f%%) · %s",
                             course.classesAttended,
                             course.totalClassesHeld,
                             impact.projectedIfSkipped,
-                            impact.safeSkipsRemainingAt85
+                            impact.skipDelta,
+                            missOrTake
                         ),
                         style = MaterialTheme.typography.bodySmall,
                         color = Color(0xFF9AA3AF)
                     )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = {
+                            val updated = snapshot.courses.map {
+                                if (it.courseCode == course.courseCode) {
+                                    it.copy(
+                                        classesAttended = it.classesAttended + 1,
+                                        totalClassesHeld = it.totalClassesHeld + 1
+                                    )
+                                } else it
+                            }
+                            onUpdateSnapshot(snapshot.copy(courses = updated, isDemoData = false))
+                        }) { Text("+1 Attended") }
+                        TextButton(onClick = {
+                            val updated = snapshot.courses.map {
+                                if (it.courseCode == course.courseCode) {
+                                    it.copy(totalClassesHeld = it.totalClassesHeld + 1)
+                                } else it
+                            }
+                            onUpdateSnapshot(snapshot.copy(courses = updated, isDemoData = false))
+                        }) { Text("+1 Missed") }
+                    }
                 }
             }
         }
@@ -280,7 +328,7 @@ private fun TimetableTab(
 
     LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
-            Card(modifier = Modifier.fillMaxWidth()) {
+                Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Add Timetable Slot", fontWeight = FontWeight.Bold)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -341,7 +389,7 @@ private fun TimetableTab(
         }
 
         items(timetable, key = { it.id }) { slot ->
-            Card(modifier = Modifier.fillMaxWidth()) {
+                Card(modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -376,6 +424,8 @@ private fun PortalLoginTab(
     var manualName by remember { mutableStateOf("") }
     var manualAttended by remember { mutableStateOf("") }
     var manualTotal by remember { mutableStateOf("") }
+    var pasteText by remember { mutableStateOf("") }
+    var targetPct by remember { mutableStateOf(repo.getSnapshot().targetPercentage) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -476,6 +526,71 @@ private fun PortalLoginTab(
             modifier = Modifier.fillMaxWidth()
         ) {
             Text("Use Demo Data")
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(
+                onClick = {
+                    targetPct = 75.0
+                    val updated = repo.getSnapshot().copy(targetPercentage = 75.0)
+                    repo.saveSnapshot(updated)
+                    onSynced(updated, "Target set to 75% (default)")
+                },
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(if (targetPct == 75.0) "✓ Target 75%" else "Target 75%")
+            }
+            OutlinedButton(
+                onClick = {
+                    targetPct = 85.0
+                    val updated = repo.getSnapshot().copy(targetPercentage = 85.0)
+                    repo.saveSnapshot(updated)
+                    onSynced(updated, "Target set to 85% (MSRIT standard)")
+                },
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(if (targetPct == 85.0) "✓ Target 85%" else "Target 85%")
+            }
+        }
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Bulk Import: Paste from Chrome", fontWeight = FontWeight.Bold)
+                Text(
+                    text = "Open parents.msrit.edu in Chrome, select & copy your attendance table, and paste it here.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFF9AA3AF)
+                )
+                OutlinedTextField(
+                    value = pasteText,
+                    onValueChange = { pasteText = it },
+                    label = { Text("Paste copied attendance text") },
+                    modifier = Modifier.fillMaxWidth(),
+                    maxLines = 4
+                )
+                Button(
+                    onClick = {
+                        val parsed = ChromePasteParser.parse(pasteText)
+                        if (parsed.isNotEmpty()) {
+                            val updated = repo.getSnapshot().copy(
+                                isDemoData = false,
+                                termLabel = "Chrome Paste Sync",
+                                lastSyncedEpochMs = System.currentTimeMillis(),
+                                targetPercentage = targetPct,
+                                courses = parsed
+                            )
+                            repo.saveSnapshot(updated)
+                            pasteText = ""
+                            onSynced(updated, "Imported ${parsed.size} courses from Chrome text")
+                        } else {
+                            onError("Could not find course codes + counts (e.g. CS51 ... 22/28).")
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Import Pasted Courses")
+                }
+            }
         }
 
         Card(modifier = Modifier.fillMaxWidth()) {

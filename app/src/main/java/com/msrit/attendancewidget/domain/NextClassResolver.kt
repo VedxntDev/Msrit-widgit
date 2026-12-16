@@ -15,7 +15,8 @@ object NextClassResolver {
         now: LocalDateTime,
         timetable: List<TimetableSlot>,
         courses: List<CourseAttendance>,
-        ongoingGraceMinutes: Long = 15L
+        ongoingGraceMinutes: Long = 15L,
+        targetPercent: Double = SkipImpactCalculator.DEFAULT_TARGET_PERCENT
     ): NextClassSummary? {
         if (timetable.isEmpty()) return null
 
@@ -40,7 +41,8 @@ object NextClassResolver {
                     SkipImpactCalculator.calculate(
                         attended = it.classesAttended,
                         totalHeld = it.totalClassesHeld,
-                        classWeight = slot.classWeight
+                        classWeight = slot.classWeight,
+                        targetPercent = targetPercent
                     )
                 }
                 return NextClassSummary(
@@ -69,7 +71,8 @@ object NextClassResolver {
                     SkipImpactCalculator.calculate(
                         attended = it.classesAttended,
                         totalHeld = it.totalClassesHeld,
-                        classWeight = nextDaySlot.classWeight
+                        classWeight = nextDaySlot.classWeight,
+                        targetPercent = targetPercent
                     )
                 }
                 return NextClassSummary(

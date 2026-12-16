@@ -64,19 +64,20 @@ class AttendanceWidget : GlanceAppWidget() {
         val summary = NextClassResolver.resolveNextClass(
             now = LocalDateTime.now(),
             timetable = timetable,
-            courses = snapshot.courses
+            courses = snapshot.courses,
+            targetPercent = snapshot.targetPercentage
         )
 
         provideContent {
-            WidgetContent(summary = summary, isDemo = snapshot.isDemoData)
+            WidgetContent(summary = summary)
         }
     }
 }
 
 @Composable
-private fun WidgetContent(summary: NextClassSummary?, isDemo: Boolean) {
-    val bgCard = ColorProvider(Color(0xFF121417))
-    val bgSubCard = ColorProvider(Color(0xFF1C2026))
+private fun WidgetContent(summary: NextClassSummary?) {
+    val bgCard = ColorProvider(Color(0xFF111316))
+    val bgInner = ColorProvider(Color(0xFF1A1D22))
     val textPrimary = ColorProvider(Color(0xFFF3F5F7))
     val textMuted = ColorProvider(Color(0xFF9AA3AF))
     val accentBlue = ColorProvider(Color(0xFF60A5FA))
@@ -88,167 +89,144 @@ private fun WidgetContent(summary: NextClassSummary?, isDemo: Boolean) {
             .cornerRadius(20.dp)
             .padding(14.dp)
             .clickable(actionStartActivity<MainActivity>()),
-        verticalAlignment = Alignment.Top
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        // Header row
-        Row(
-            modifier = GlanceModifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = if (isDemo) "MSRIT · DEMO" else "MSRIT · NEXT CLASS",
-                style = TextStyle(
-                    color = textMuted,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            )
-            Spacer(modifier = GlanceModifier.defaultWeight())
-            Text(
-                text = "↻ Refresh",
-                modifier = GlanceModifier
-                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                    .clickable(actionRunCallback<RefreshWidgetAction>()),
-                style = TextStyle(
-                    color = accentBlue,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium
-                )
-            )
-        }
-
-        Spacer(modifier = GlanceModifier.height(8.dp))
-
         if (summary == null) {
             Box(
                 modifier = GlanceModifier
                     .fillMaxSize()
-                    .background(bgSubCard)
+                    .background(bgInner)
                     .cornerRadius(14.dp)
                     .padding(12.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "No classes in timetable. Tap to add.",
+                    text = "Tap to add timetable & attendance",
                     style = TextStyle(color = textMuted, fontSize = 13.sp)
                 )
             }
             return@Column
         }
 
-        // 1. WHERE'S MY NEXT CLASS?
+        // 1. Next Class: Name, Room, Time
         val courseTitle = summary.course?.courseName ?: summary.slot.courseCode
         val timingLabel = formatTimingLabel(summary)
 
-        Column(
-            modifier = GlanceModifier
-                .fillMaxWidth()
-                .background(bgSubCard)
-                .cornerRadius(12.dp)
-                .padding(horizontal = 12.dp, vertical = 8.dp)
+        Row(
+            modifier = GlanceModifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = GlanceModifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = courseTitle,
-                    maxLines = 1,
-                    style = TextStyle(
-                        color = textPrimary,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold
-                    ),
-                    modifier = GlanceModifier.defaultWeight()
-                )
-                Spacer(modifier = GlanceModifier.width(8.dp))
-                Text(
-                    text = summary.slot.room,
-                    style = TextStyle(
-                        color = accentBlue,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                )
-            }
-            Spacer(modifier = GlanceModifier.height(2.dp))
             Text(
-                text = "${summary.slot.courseCode} · $timingLabel",
-                style = TextStyle(color = textMuted, fontSize = 11.sp)
+                text = courseTitle,
+                maxLines = 1,
+                style = TextStyle(
+                    color = textPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold
+                ),
+                modifier = GlanceModifier.defaultWeight()
+            )
+            Spacer(modifier = GlanceModifier.width(8.dp))
+            Text(
+                text = summary.slot.room,
+                style = TextStyle(
+                    color = accentBlue,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold
+                )
             )
         }
 
-        Spacer(modifier = GlanceModifier.height(8.dp))
+        Spacer(modifier = GlanceModifier.height(2.dp))
 
-        // 2. IF I SKIP IT, WHAT HAPPENS TO MY ATTENDANCE?
+        Row(
+            modifier = GlanceModifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "${summary.slot.courseCode} · $timingLabel",
+                style = TextStyle(color = textMuted, fontSize = 11.sp),
+                modifier = GlanceModifier.defaultWeight()
+            )
+            Text(
+                text = "↻",
+                modifier = GlanceModifier
+                    .padding(horizontal = 4.dp)
+                    .clickable(actionRunCallback<RefreshWidgetAction>()),
+                style = TextStyle(
+                    color = accentBlue,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            )
+        }
+
+        Spacer(modifier = GlanceModifier.height(10.dp))
+
+        // 2. Skip Impact + Can Miss / Must Take (default 75% target)
         val impact = summary.skipImpact
         if (impact == null) {
-            Text(
-                text = "Sync parents.msrit.edu to see skip impact",
-                style = TextStyle(color = textMuted, fontSize = 12.sp)
-            )
+            Box(
+                modifier = GlanceModifier
+                    .fillMaxWidth()
+                    .background(bgInner)
+                    .cornerRadius(12.dp)
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+            ) {
+                Text(
+                    text = "Tap to add attendance for ${summary.slot.courseCode}",
+                    style = TextStyle(color = textMuted, fontSize = 12.sp)
+                )
+            }
         } else {
             val statusColor = when (impact.healthAfterSkip) {
                 AttendanceHealth.SAFE -> ColorProvider(Color(0xFF34D399))
                 AttendanceHealth.BORDERLINE -> ColorProvider(Color(0xFFFBBF24))
                 AttendanceHealth.DANGER -> ColorProvider(Color(0xFFF87171))
             }
-            val statusLabel = when (impact.healthAfterSkip) {
-                AttendanceHealth.SAFE -> "SAFE (≥85%)"
-                AttendanceHealth.BORDERLINE -> "BORDERLINE (75–85%)"
-                AttendanceHealth.DANGER -> "DANGER (<75%)"
-            }
-            val actionHint = when {
-                impact.safeSkipsRemainingAt85 > 0 ->
-                    "Can skip ${impact.safeSkipsRemainingAt85} more"
-                impact.classesNeededFor85 > 0 ->
-                    "Attend ${impact.classesNeededFor85} for 85%"
-                else -> "At 85% edge"
+            val missOrTakeText = if (impact.classesNeededForTarget > 0) {
+                "Must take ${impact.classesNeededForTarget}"
+            } else {
+                "Can miss ${impact.safeSkipsRemaining}"
             }
 
             Column(
                 modifier = GlanceModifier
                     .fillMaxWidth()
-                    .background(bgSubCard)
+                    .background(bgInner)
                     .cornerRadius(12.dp)
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                    .padding(horizontal = 12.dp, vertical = 9.dp)
             ) {
-                Row(
-                    modifier = GlanceModifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = String.format(
-                            Locale.US,
-                            "If skipped: %.1f%% → %.1f%% (%.1f%%)",
-                            impact.currentPercentage,
-                            impact.projectedIfSkipped,
-                            impact.skipDelta
-                        ),
-                        style = TextStyle(
-                            color = textPrimary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium
-                        ),
-                        modifier = GlanceModifier.defaultWeight()
+                Text(
+                    text = String.format(
+                        Locale.US,
+                        "Skip: %.1f%% → %.1f%% (%.1f%%)",
+                        impact.currentPercentage,
+                        impact.projectedIfSkipped,
+                        impact.skipDelta
+                    ),
+                    style = TextStyle(
+                        color = textPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium
                     )
-                }
+                )
                 Spacer(modifier = GlanceModifier.height(3.dp))
                 Row(
                     modifier = GlanceModifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = statusLabel,
+                        text = missOrTakeText,
                         style = TextStyle(
                             color = statusColor,
-                            fontSize = 11.sp,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.Bold
                         )
                     )
                     Spacer(modifier = GlanceModifier.defaultWeight())
                     Text(
-                        text = actionHint,
+                        text = "Target ${impact.targetPercentage.toInt()}%",
                         style = TextStyle(color = textMuted, fontSize = 11.sp)
                     )
                 }

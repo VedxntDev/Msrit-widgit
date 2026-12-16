@@ -4,20 +4,22 @@ import kotlin.math.ceil
 import kotlin.math.floor
 
 /**
- * Computes exact attendance percentages and MSRIT threshold buffers (85% standard, 75% minimum).
+ * Computes attendance percentage impact and how many classes can be missed or must be taken
+ * against the target threshold (default: 75%).
  */
 object SkipImpactCalculator {
-    const val MSRIT_STANDARD_TARGET = 0.85
-    const val MSRIT_MINIMUM_TARGET = 0.75
+    const val DEFAULT_TARGET_PERCENT = 75.0
 
     fun calculate(
         attended: Int,
         totalHeld: Int,
-        classWeight: Int = 1
+        classWeight: Int = 1,
+        targetPercent: Double = DEFAULT_TARGET_PERCENT
     ): SkipImpact {
         val weight = classWeight.coerceAtLeast(1)
         val safeTotal = totalHeld.coerceAtLeast(0)
         val safeAttended = attended.coerceIn(0, safeTotal)
+        val targetRatio = (targetPercent / 100.0).coerceIn(0.01, 0.99)
 
         val currentPct = if (safeTotal == 0) 100.0 else (safeAttended * 100.0) / safeTotal
         val newTotal = safeTotal + weight
@@ -26,26 +28,28 @@ object SkipImpactCalculator {
         val delta = projectedSkip - currentPct
 
         val healthAfterSkip = when {
-            projectedSkip >= 85.0 -> AttendanceHealth.SAFE
-            projectedSkip >= 75.0 -> AttendanceHealth.BORDERLINE
+            projectedSkip >= targetPercent + 5.0 -> AttendanceHealth.SAFE
+            projectedSkip >= targetPercent -> AttendanceHealth.BORDERLINE
             else -> AttendanceHealth.DANGER
         }
 
-        val safeSkips85 = if (safeTotal == 0) {
+        val safeSkips = if (safeTotal == 0) {
             0
         } else {
-            floor(((safeAttended / MSRIT_STANDARD_TARGET) - safeTotal) + 1e-9).toInt().coerceAtLeast(0)
+            floor(((safeAttended / targetRatio) - safeTotal) + 1e-9).toInt().coerceAtLeast(0)
         }
+
+        val classesNeeded = classesNeededForTarget(safeAttended, safeTotal, targetRatio)
 
         return SkipImpact(
             currentPercentage = currentPct,
             projectedIfSkipped = projectedSkip,
             projectedIfAttended = projectedAttend,
             skipDelta = delta,
+            targetPercentage = targetPercent,
             healthAfterSkip = healthAfterSkip,
-            safeSkipsRemainingAt85 = safeSkips85,
-            classesNeededFor85 = classesNeededForTarget(safeAttended, safeTotal, MSRIT_STANDARD_TARGET),
-            classesNeededFor75 = classesNeededForTarget(safeAttended, safeTotal, MSRIT_MINIMUM_TARGET)
+            safeSkipsRemaining = safeSkips,
+            classesNeededForTarget = classesNeeded
         )
     }
 
