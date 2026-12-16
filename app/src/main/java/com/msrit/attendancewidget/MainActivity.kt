@@ -116,7 +116,7 @@ fun MainScreen() {
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
                     icon = { Text("3") },
-                    label = { Text("Portal") }
+                    label = { Text("Courses") }
                 )
             }
         }
@@ -415,118 +415,27 @@ private fun PortalLoginTab(
     onSynced: (PortalSnapshot, String) -> Unit,
     onError: (String) -> Unit
 ) {
-    val existing = remember { repo.getCredentials() }
-    var usn by remember { mutableStateOf(existing?.usn.orEmpty()) }
-    var dob by remember { mutableStateOf(existing?.dobIso.orEmpty()) }
-    var isLoading by remember { mutableStateOf(false) }
-    var showWebView by remember { mutableStateOf(false) }
     var manualCode by remember { mutableStateOf("") }
     var manualName by remember { mutableStateOf("") }
     var manualAttended by remember { mutableStateOf("") }
     var manualTotal by remember { mutableStateOf("") }
-    var pasteText by remember { mutableStateOf("") }
     var targetPct by remember { mutableStateOf(repo.getSnapshot().targetPercentage) }
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-
-    if (showWebView) {
-        PortalWebViewCapture(
-            usn = usn,
-            onCaptured = { snapshot ->
-                repo.saveSnapshot(snapshot)
-                showWebView = false
-                onSynced(snapshot, "Synced ${snapshot.courses.size} courses from Portal WebView")
-            },
-            onCancel = { showWebView = false },
-            onError = onError
-        )
-        return
-    }
 
     Column(
         modifier = Modifier.verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text(
-            text = "Sync from parents.msrit.edu",
+            text = "Courses & Target",
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold
         )
         Text(
-            text = "Credentials are stored encrypted on-device and sent only to parents.msrit.edu.",
+            text = "parents.msrit.edu blocks third-party apps and copy-paste. Check your counts in Chrome, enter them once below, and use +1 Attended / +1 Missed after each class.",
             style = MaterialTheme.typography.bodySmall,
             color = Color(0xFF9AA3AF)
         )
-        OutlinedTextField(
-            value = usn,
-            onValueChange = { usn = it.uppercase() },
-            label = { Text("USN (e.g. 1MS23CS001)") },
-            modifier = Modifier.fillMaxWidth()
-        )
-        OutlinedTextField(
-            value = dob,
-            onValueChange = { dob = it },
-            label = { Text("Date of Birth (YYYY-MM-DD)") },
-            visualTransformation = PasswordVisualTransformation(),
-            modifier = Modifier.fillMaxWidth()
-        )
-        Button(
-            enabled = !isLoading,
-            onClick = {
-                isLoading = true
-                scope.launch {
-                    repo.saveCredentials(usn, dob)
-                    val result = withContext(Dispatchers.IO) {
-                        ContineoClient().fetchAttendance(usn, dob)
-                    }
-                    isLoading = false
-                    when (result) {
-                        is PortalFetchResult.Success -> {
-                            repo.saveSnapshot(result.snapshot)
-                            onSynced(result.snapshot, "Synced ${result.snapshot.courses.size} courses from parents.msrit.edu")
-                        }
-                        is PortalFetchResult.Error -> {
-                            onError(result.message)
-                            if (result.isCaptchaRequired) {
-                                showWebView = true
-                            }
-                        }
-                    }
-                }
-            },
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text(if (isLoading) "Syncing..." else "Save & Sync Now")
-        }
-
-        Button(
-            onClick = {
-                val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://parents.msrit.edu/"))
-                context.startActivity(intent)
-            },
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text("Open parents.msrit.edu in Chrome")
-        }
-
-        OutlinedButton(
-            onClick = { showWebView = true },
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text("Open In-App WebView")
-        }
-
-        OutlinedButton(
-            onClick = {
-                repo.clearCredentials()
-                val demo = repo.demoSnapshot()
-                repo.saveSnapshot(demo)
-                onSynced(demo, "Loaded Demo Mode data")
-            },
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text("Use Demo Data")
-        }
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             OutlinedButton(
@@ -555,47 +464,7 @@ private fun PortalLoginTab(
 
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Bulk Import: Paste from Chrome", fontWeight = FontWeight.Bold)
-                Text(
-                    text = "Open parents.msrit.edu in Chrome, select & copy your attendance table, and paste it here.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFF9AA3AF)
-                )
-                OutlinedTextField(
-                    value = pasteText,
-                    onValueChange = { pasteText = it },
-                    label = { Text("Paste copied attendance text") },
-                    modifier = Modifier.fillMaxWidth(),
-                    maxLines = 4
-                )
-                Button(
-                    onClick = {
-                        val parsed = ChromePasteParser.parse(pasteText)
-                        if (parsed.isNotEmpty()) {
-                            val updated = repo.getSnapshot().copy(
-                                isDemoData = false,
-                                termLabel = "Chrome Paste Sync",
-                                lastSyncedEpochMs = System.currentTimeMillis(),
-                                targetPercentage = targetPct,
-                                courses = parsed
-                            )
-                            repo.saveSnapshot(updated)
-                            pasteText = ""
-                            onSynced(updated, "Imported ${parsed.size} courses from Chrome text")
-                        } else {
-                            onError("Could not find course codes + counts (e.g. CS51 ... 22/28).")
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Import Pasted Courses")
-                }
-            }
-        }
-
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Manual Course Entry (from Chrome)", fontWeight = FontWeight.Bold)
+                Text("Add / Update Course", fontWeight = FontWeight.Bold)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = manualCode,
@@ -631,7 +500,8 @@ private fun PortalLoginTab(
                         val tot = manualTotal.trim().toIntOrNull()
                         if (code.isNotBlank() && att != null && tot != null && tot > 0 && att in 0..tot) {
                             val current = repo.getSnapshot()
-                            val updatedCourses = current.courses.filterNot { it.courseCode.equals(code, ignoreCase = true) } +
+                            val baseCourses = if (current.isDemoData) emptyList() else current.courses
+                            val updatedCourses = baseCourses.filterNot { it.courseCode.equals(code, ignoreCase = true) } +
                                 com.msrit.attendancewidget.domain.CourseAttendance(
                                     courseCode = code,
                                     courseName = manualName.trim().ifBlank { code },
@@ -640,8 +510,9 @@ private fun PortalLoginTab(
                                 )
                             val updatedSnapshot = current.copy(
                                 isDemoData = false,
-                                termLabel = "Manual / Chrome Sync",
+                                termLabel = "My Courses",
                                 lastSyncedEpochMs = System.currentTimeMillis(),
+                                targetPercentage = targetPct,
                                 courses = updatedCourses
                             )
                             repo.saveSnapshot(updatedSnapshot)
@@ -656,8 +527,41 @@ private fun PortalLoginTab(
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Save Course Attendance")
+                    Text("Save Course")
                 }
+            }
+        }
+
+        OutlinedButton(
+            onClick = {
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://parents.msrit.edu/"))
+                context.startActivity(intent)
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("Check Counts on parents.msrit.edu (Chrome)")
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(
+                onClick = {
+                    val empty = PortalSnapshot(termLabel = "My Courses", targetPercentage = targetPct)
+                    repo.saveSnapshot(empty)
+                    onSynced(empty, "Cleared courses")
+                },
+                modifier = Modifier.weight(1f)
+            ) {
+                Text("Clear All")
+            }
+            OutlinedButton(
+                onClick = {
+                    val demo = repo.demoSnapshot().copy(targetPercentage = targetPct)
+                    repo.saveSnapshot(demo)
+                    onSynced(demo, "Loaded Demo Data")
+                },
+                modifier = Modifier.weight(1f)
+            ) {
+                Text("Load Demo")
             }
         }
     }
