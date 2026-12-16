@@ -1,6 +1,8 @@
 package com.msrit.attendancewidget
 
 import android.annotation.SuppressLint
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.webkit.CookieManager
 import android.webkit.WebView
@@ -19,6 +21,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -368,6 +372,11 @@ private fun PortalLoginTab(
     var dob by remember { mutableStateOf(existing?.dobIso.orEmpty()) }
     var isLoading by remember { mutableStateOf(false) }
     var showWebView by remember { mutableStateOf(false) }
+    var manualCode by remember { mutableStateOf("") }
+    var manualName by remember { mutableStateOf("") }
+    var manualAttended by remember { mutableStateOf("") }
+    var manualTotal by remember { mutableStateOf("") }
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     if (showWebView) {
@@ -384,7 +393,10 @@ private fun PortalLoginTab(
         return
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(
+        modifier = Modifier.verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
         Text(
             text = "Sync from parents.msrit.edu",
             style = MaterialTheme.typography.titleMedium,
@@ -438,10 +450,20 @@ private fun PortalLoginTab(
         }
 
         Button(
+            onClick = {
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://parents.msrit.edu/"))
+                context.startActivity(intent)
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("Open parents.msrit.edu in Chrome")
+        }
+
+        OutlinedButton(
             onClick = { showWebView = true },
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text("Sign in via Portal WebView (CAPTCHA)")
+            Text("Open In-App WebView")
         }
 
         OutlinedButton(
@@ -454,6 +476,74 @@ private fun PortalLoginTab(
             modifier = Modifier.fillMaxWidth()
         ) {
             Text("Use Demo Data")
+        }
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Manual Course Entry (from Chrome)", fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = manualCode,
+                        onValueChange = { manualCode = it.uppercase() },
+                        label = { Text("Code (CS51)") },
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = manualName,
+                        onValueChange = { manualName = it },
+                        label = { Text("Course Name") },
+                        modifier = Modifier.weight(1.5f)
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = manualAttended,
+                        onValueChange = { manualAttended = it },
+                        label = { Text("Attended") },
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = manualTotal,
+                        onValueChange = { manualTotal = it },
+                        label = { Text("Total Held") },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Button(
+                    onClick = {
+                        val code = manualCode.trim().uppercase()
+                        val att = manualAttended.trim().toIntOrNull()
+                        val tot = manualTotal.trim().toIntOrNull()
+                        if (code.isNotBlank() && att != null && tot != null && tot > 0 && att in 0..tot) {
+                            val current = repo.getSnapshot()
+                            val updatedCourses = current.courses.filterNot { it.courseCode.equals(code, ignoreCase = true) } +
+                                com.msrit.attendancewidget.domain.CourseAttendance(
+                                    courseCode = code,
+                                    courseName = manualName.trim().ifBlank { code },
+                                    classesAttended = att,
+                                    totalClassesHeld = tot
+                                )
+                            val updatedSnapshot = current.copy(
+                                isDemoData = false,
+                                termLabel = "Manual / Chrome Sync",
+                                lastSyncedEpochMs = System.currentTimeMillis(),
+                                courses = updatedCourses
+                            )
+                            repo.saveSnapshot(updatedSnapshot)
+                            manualCode = ""
+                            manualName = ""
+                            manualAttended = ""
+                            manualTotal = ""
+                            onSynced(updatedSnapshot, "Saved $code ($att/$tot)")
+                        } else {
+                            onError("Enter valid Code, Attended, and Total Held (Attended <= Total).")
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Save Course Attendance")
+                }
+            }
         }
     }
 }
