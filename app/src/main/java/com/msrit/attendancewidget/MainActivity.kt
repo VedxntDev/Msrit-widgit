@@ -524,7 +524,14 @@ private fun PortalWebViewCapture(
                     CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
+                    settings.setSupportMultipleWindows(false)
+                    settings.userAgentString = settings.userAgentString.replace("; wv", "")
                     webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(
+                            view: WebView?,
+                            request: android.webkit.WebResourceRequest?
+                        ): Boolean = false
+
                         override fun onPageFinished(view: WebView?, url: String?) {
                             super.onPageFinished(view, url)
                             extractFromWebView(view, manual = false)
